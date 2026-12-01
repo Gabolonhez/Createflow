@@ -28,6 +28,10 @@ import type {
   CapturedMediaType,
   CapturedPostStatus,
   RadarIngestPostInput,
+  AiProviderId,
+  AiProviderKeyStatus,
+  AiProviderUpdateInput,
+  ClientAiSettings,
 } from '@/types';
 
 // ARMAZENAMENTO EM MEMÓRIA LOCAL DE FALLBACK COM SEED INICIAL RICO
@@ -848,7 +852,276 @@ export async function getConnectionsConfig(): Promise<ConnectionsConfig> {
     merged.dm_save_capture_enabled = true;
   }
 
+  // 6. Merge masked AI provider settings (never expose raw keys to client)
+  const aiSettings = await getClientAiSettings();
+  merged.ai_provider = aiSettings.ai_provider;
+  merged.ai_model = aiSettings.ai_model;
+  merged.ai_base_url = aiSettings.ai_base_url;
+  merged.ai_models_by_provider = aiSettings.ai_models_by_provider;
+  merged.ai_base_urls_by_provider = aiSettings.ai_base_urls_by_provider;
+  merged.ai_keys_status = aiSettings.ai_keys_status;
+
   return merged;
+}
+
+const ALL_AI_PROVIDERS: AiProviderId[] = [
+  'gemini',
+  'anthropic',
+  'openai',
+  'deepseek',
+  'opencode',
+  'openrouter',
+  'custom',
+];
+
+function isValidAiProvider(val: unknown): val is AiProviderId {
+  return typeof val === 'string' && ALL_AI_PROVIDERS.includes(val as AiProviderId);
+}
+
+interface StoredAiProviderSettings {
+  provider: AiProviderId;
+  models: Partial<Record<AiProviderId, string>>;
+  baseUrls: Partial<Record<AiProviderId, string>>;
+  encryptedKeys: Partial<Record<AiProviderId, string>>;
+}
+
+function getAiEncryptionKey(): Buffer {
+  // shortcut: fallback para CRON_SECRET se AI_KEY_ENCRYPTION_SECRET nao estiver definido; criar segredo dedicado em producao
+  const seed =
+    process.env.AI_KEY_ENCRYPTION_SECRET ||
+    process.env.CRON_SECRET ||
+    process.env.SUPABASE_SERVICE_ROLE_KEY ||
+    'instaflow_cron_secret_729482';
+  return crypto.createHash('sha256').update(`createflow-ai-key:${seed}`).digest();
+}
+
+export function encryptAiSecret(plain: string): string {
+  const iv = crypto.randomBytes(12);
+  const key = getAiEncryptionKey();
+  const cipher = crypto.createCipheriv('aes-256-gcm', key, iv);
+  const encrypted = Buffer.concat([cipher.update(plain, 'utf8'), cipher.final()]);
+  const tag = cipher.getAuthTag();
+  return `enc:v1:${iv.toString('hex')}:${tag.toString('hex')}:${encrypted.toString('hex')}`;
+}
+
+export function decryptAiSecret(payload: string): string | null {
+  if (!payload || !payload.startsWith('enc:v1:')) return null;
+  const parts = payload.split(':');
+  if (parts.length !== 5) return null;
+  try {
+    const iv = Buffer.from(parts[2], 'hex');
+    const tag = Buffer.from(parts[3], 'hex');
+    const ciphertext = Buffer.from(parts[4], 'hex');
+    const key = getAiEncryptionKey();
+    const decipher = crypto.createDecipheriv('aes-256-gcm', key, iv);
+    decipher.setAuthTag(tag);
+    const decrypted = Buffer.concat([decipher.update(ciphertext), decipher.final()]);
+    return decrypted.toString('utf8');
+  } catch {
+    return null;
+  }
+}
+
+export function maskAiSecret(raw: string): string {
+  const trimmed = raw.trim();
+  if (trimmed.length <= 10) return '••••••••';
+  return `${trimmed.slice(0, 6)}••••${trimmed.slice(-4)}`;
+}
+
+function getEnvApiKeyForProvider(provider: AiProviderId): string | undefined {
+  let raw: string | undefined;
+  switch (provider) {
+    case 'gemini':
+      raw = process.env.GEMINI_API_KEY || process.env['GEMINI-API-KEY'];
+      break;
+    case 'anthropic':
+      raw = process.env.ANTHROPIC_API_KEY;
+      break;
+    case 'openai':
+      raw = process.env.OPENAI_API_KEY;
+      break;
+    case 'deepseek':
+      raw = process.env.DEEPSEEK_API_KEY;
+      break;
+    case 'opencode':
+      raw = process.env.OPENCODE_API_KEY || process.env.OPENCODE_ZEN_API_KEY;
+      break;
+    case 'openrouter':
+      raw = process.env.OPENROUTER_API_KEY;
+      break;
+    case 'custom':
+      raw = process.env.CUSTOM_AI_API_KEY;
+      break;
+  }
+  const trimmed = raw?.trim();
+  return trimmed && trimmed.length > 0 ? trimmed : undefined;
+}
+
+async function readStoredAiSettings(): Promise<StoredAiProviderSettings> {
+  const empty: StoredAiProviderSettings = {
+    provider: 'gemini',
+    models: {},
+    baseUrls: {},
+    encryptedKeys: {},
+  };
+
+  try {
+    const { data: row } = await supabase
+      .from('facts')
+      .select('id, statement')
+      .eq('id', 'cfg_ai_provider_settings')
+      .maybeSingle();
+
+    const localRow = getLocalStore('facts').cfg_ai_provider_settings as
+      | { statement?: string; detail?: string }
+      | undefined;
+    const rawJson = row?.statement || localRow?.statement || localRow?.detail;
+    if (!rawJson) return empty;
+
+    const parsed = JSON.parse(rawJson) as Partial<StoredAiProviderSettings>;
+    return {
+      provider: isValidAiProvider(parsed.provider) ? parsed.provider : 'gemini',
+      models: parsed.models && typeof parsed.models === 'object' ? parsed.models : {},
+      baseUrls: parsed.baseUrls && typeof parsed.baseUrls === 'object' ? parsed.baseUrls : {},
+      encryptedKeys:
+        parsed.encryptedKeys && typeof parsed.encryptedKeys === 'object' ? parsed.encryptedKeys : {},
+    };
+  } catch {
+    return empty;
+  }
+}
+
+async function persistStoredAiSettings(settings: StoredAiProviderSettings): Promise<void> {
+  const row = {
+    id: 'cfg_ai_provider_settings',
+    statement: JSON.stringify(settings),
+    category: 'system',
+    verified: true,
+  };
+  getLocalStore('facts').cfg_ai_provider_settings = row;
+
+  const { error } = await supabase.from('facts').upsert(row);
+  if (error) {
+    throw new Error(`Falha ao salvar configurações de IA no banco: ${error.message}`);
+  }
+}
+
+export async function getClientAiSettings(): Promise<ClientAiSettings> {
+  const stored = await readStoredAiSettings();
+  const keysStatus: Partial<Record<AiProviderId, AiProviderKeyStatus>> = {};
+
+  for (const p of ALL_AI_PROVIDERS) {
+    const encrypted = stored.encryptedKeys[p];
+    const decrypted = encrypted ? decryptAiSecret(encrypted) : null;
+    if (decrypted && decrypted.trim().length > 0) {
+      keysStatus[p] = {
+        configured: true,
+        maskedKey: maskAiSecret(decrypted),
+        source: 'saved',
+      };
+      continue;
+    }
+
+    const envKey = getEnvApiKeyForProvider(p);
+    if (envKey) {
+      keysStatus[p] = {
+        configured: true,
+        maskedKey: maskAiSecret(envKey),
+        source: 'env',
+      };
+      continue;
+    }
+
+    keysStatus[p] = { configured: false };
+  }
+
+  return {
+    ai_provider: stored.provider,
+    ai_model: stored.models[stored.provider] || '',
+    ai_base_url: stored.baseUrls[stored.provider] || '',
+    ai_models_by_provider: stored.models,
+    ai_base_urls_by_provider: stored.baseUrls,
+    ai_keys_status: keysStatus,
+  };
+}
+
+export async function resolveAiRuntimeConfigForProvider(
+  provider: AiProviderId
+): Promise<{
+  provider: AiProviderId;
+  apiKey: string;
+  model?: string;
+  baseUrl?: string;
+  geminiFallbackKey?: string;
+}> {
+  const stored = await readStoredAiSettings();
+
+  const resolveKey = (target: AiProviderId): string => {
+    const enc = stored.encryptedKeys[target];
+    const dec = enc ? decryptAiSecret(enc) : null;
+    if (dec && dec.trim().length > 0) return dec.trim();
+    return getEnvApiKeyForProvider(target) || '';
+  };
+
+  const apiKey = resolveKey(provider);
+  const geminiFallbackKey = provider === 'gemini' ? apiKey : resolveKey('gemini') || undefined;
+
+  return {
+    provider,
+    apiKey,
+    model: stored.models[provider]?.trim() || undefined,
+    baseUrl: stored.baseUrls[provider]?.trim() || undefined,
+    geminiFallbackKey,
+  };
+}
+
+export async function getActiveAiRuntimeConfig(): Promise<{
+  provider: AiProviderId;
+  apiKey: string;
+  model?: string;
+  baseUrl?: string;
+  geminiFallbackKey?: string;
+}> {
+  const stored = await readStoredAiSettings();
+  return resolveAiRuntimeConfigForProvider(stored.provider);
+}
+
+export async function saveAiProviderConfig(input: AiProviderUpdateInput): Promise<ClientAiSettings> {
+  if (!isValidAiProvider(input.provider)) {
+    throw new Error('Provedor de IA inválido.');
+  }
+
+  const current = await readStoredAiSettings();
+  const nextModels: Partial<Record<AiProviderId, string>> = { ...current.models };
+  const nextBaseUrls: Partial<Record<AiProviderId, string>> = { ...current.baseUrls };
+  const nextEncryptedKeys: Partial<Record<AiProviderId, string>> = { ...current.encryptedKeys };
+
+  if (input.model !== undefined) {
+    const cleanModel = input.model.trim();
+    if (cleanModel) nextModels[input.provider] = cleanModel;
+    else delete nextModels[input.provider];
+  }
+
+  if (input.baseUrl !== undefined) {
+    const cleanUrl = input.baseUrl.trim().replace(/\/+$/, '');
+    if (cleanUrl) nextBaseUrls[input.provider] = cleanUrl;
+    else delete nextBaseUrls[input.provider];
+  }
+
+  if (input.clearKey) {
+    delete nextEncryptedKeys[input.provider];
+  } else if (input.apiKey !== undefined && input.apiKey.trim().length > 0) {
+    nextEncryptedKeys[input.provider] = encryptAiSecret(input.apiKey.trim());
+  }
+
+  await persistStoredAiSettings({
+    provider: input.provider,
+    models: nextModels,
+    baseUrls: nextBaseUrls,
+    encryptedKeys: nextEncryptedKeys,
+  });
+
+  return getClientAiSettings();
 }
 
 function deriveDefaultRadarToken(): string {
@@ -931,6 +1204,12 @@ export async function saveConnectionsConfig(cfg: Partial<ConnectionsConfig>): Pr
   delete dbCfg.radar_ingest_token;
   delete dbCfg.apify_api_token;
   delete dbCfg.dm_save_capture_enabled;
+  delete dbCfg.ai_provider;
+  delete dbCfg.ai_model;
+  delete dbCfg.ai_base_url;
+  delete dbCfg.ai_models_by_provider;
+  delete dbCfg.ai_base_urls_by_provider;
+  delete dbCfg.ai_keys_status;
   if (Object.keys(dbCfg).length > 0) {
     await setDocData('connections_config', 'main_config', dbCfg);
   }

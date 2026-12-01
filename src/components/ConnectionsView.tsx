@@ -11,19 +11,112 @@ import {
   Check,
   Copy,
   Info,
+  Cpu,
+  Eye,
+  EyeOff,
+  Loader2,
+  Trash2,
 } from 'lucide-react';
 import { XLogo, LinkedInLogo, InstagramLogo, TikTokLogo } from './BrandIcons';
-import type { ConnectionsConfig } from '@/types';
+import type {
+  AiProviderId,
+  AiProviderUpdateInput,
+  ClientAiSettings,
+  ConnectionsConfig,
+} from '@/types';
+
+interface AiProviderMeta {
+  id: AiProviderId;
+  label: string;
+  badge?: string;
+  defaultModel: string;
+  keyPlaceholder: string;
+  defaultBaseUrl?: string;
+  needsBaseUrl?: boolean;
+  docsUrl?: string;
+}
+
+const AI_PROVIDERS_META: AiProviderMeta[] = [
+  {
+    id: 'gemini',
+    label: 'Gemini',
+    badge: 'Padrão',
+    defaultModel: 'gemini-2.5-flash',
+    keyPlaceholder: 'AQ.Ab8... ou AIzaSy...',
+    docsUrl: 'https://aistudio.google.com/app/apikey',
+  },
+  {
+    id: 'anthropic',
+    label: 'Anthropic',
+    defaultModel: 'claude-sonnet-4-5',
+    keyPlaceholder: 'sk-ant-api03-...',
+    docsUrl: 'https://console.anthropic.com/settings/keys',
+  },
+  {
+    id: 'openai',
+    label: 'OpenAI',
+    defaultModel: 'gpt-4o-mini',
+    keyPlaceholder: 'sk-proj-...',
+    docsUrl: 'https://platform.openai.com/api-keys',
+  },
+  {
+    id: 'deepseek',
+    label: 'DeepSeek',
+    defaultModel: 'deepseek-chat',
+    keyPlaceholder: 'sk-...',
+    docsUrl: 'https://platform.deepseek.com/api_keys',
+  },
+  {
+    id: 'opencode',
+    label: 'OpenCode',
+    defaultModel: 'claude-sonnet-4-5',
+    keyPlaceholder: 'sk-...',
+    defaultBaseUrl: 'https://opencode.ai/zen/v1',
+    needsBaseUrl: true,
+    docsUrl: 'https://opencode.ai',
+  },
+  {
+    id: 'openrouter',
+    label: 'OpenRouter',
+    defaultModel: 'google/gemini-2.5-flash',
+    keyPlaceholder: 'sk-or-v1-...',
+    defaultBaseUrl: 'https://openrouter.ai/api/v1',
+    needsBaseUrl: true,
+    docsUrl: 'https://openrouter.ai/keys',
+  },
+  {
+    id: 'custom',
+    label: 'Custom API',
+    defaultModel: 'gpt-4o-mini',
+    keyPlaceholder: 'Bearer token / API Key...',
+    defaultBaseUrl: 'https://api.exemplo.com/v1',
+    needsBaseUrl: true,
+  },
+];
 
 interface ConnectionsViewProps {
   connections: ConnectionsConfig;
   onSaveConnections: (cfg: Partial<ConnectionsConfig>) => Promise<void>;
+  onSaveAiProvider?: (input: AiProviderUpdateInput) => Promise<{
+    success?: boolean;
+    aiSettings?: ClientAiSettings;
+    error?: string;
+  }>;
+  onTestAiProvider?: (input?: AiProviderUpdateInput) => Promise<{
+    ok: boolean;
+    provider: AiProviderId;
+    model: string;
+    latencyMs?: number;
+    error?: string;
+  }>;
   linkedInOAuthUrl?: string;
 }
 
 export function ConnectionsView({
   connections,
   onSaveConnections,
+  onSaveAiProvider,
+  onTestAiProvider,
   linkedInOAuthUrl = '/api/oauth/linkedin',
 }: ConnectionsViewProps) {
   const [xMode, setXMode] = useState(connections.x_publish_mode || 'manual');
@@ -56,6 +149,25 @@ export function ConnectionsView({
   const [savedSuccess, setSavedSuccess] = useState(false);
   const [connectError, setConnectError] = useState<string | null>(null);
   const [isConnectingOAuth, setIsConnectingOAuth] = useState(false);
+
+  const [aiProvider, setAiProvider] = useState<AiProviderId>(connections.ai_provider || 'gemini');
+  const [aiModel, setAiModel] = useState<string>(
+    connections.ai_models_by_provider?.[connections.ai_provider || 'gemini'] || connections.ai_model || ''
+  );
+  const [aiBaseUrl, setAiBaseUrl] = useState<string>(
+    connections.ai_base_urls_by_provider?.[connections.ai_provider || 'gemini'] ||
+      connections.ai_base_url ||
+      ''
+  );
+  const [aiApiKeyInput, setAiApiKeyInput] = useState('');
+  const [showAiKey, setShowAiKey] = useState(false);
+  const [isSavingAi, setIsSavingAi] = useState(false);
+  const [aiSaveMessage, setAiSaveMessage] = useState<{ ok: boolean; text: string } | null>(null);
+  const [isTestingAi, setIsTestingAi] = useState(false);
+  const [aiTestResult, setAiTestResult] = useState<{
+    ok: boolean;
+    text: string;
+  } | null>(null);
 
   useEffect(() => {
     if (connections.linkedin_client_id && !liClientId) {
@@ -90,6 +202,17 @@ export function ConnectionsView({
     if (connections.dm_save_capture_enabled !== undefined) {
       setDmSaveCaptureEnabled(connections.dm_save_capture_enabled);
     }
+    if (connections.ai_provider) {
+      setAiProvider(connections.ai_provider);
+      setAiModel(
+        connections.ai_models_by_provider?.[connections.ai_provider] || connections.ai_model || ''
+      );
+      setAiBaseUrl(
+        connections.ai_base_urls_by_provider?.[connections.ai_provider] ||
+          connections.ai_base_url ||
+          ''
+      );
+    }
   }, [
     connections.linkedin_client_id,
     connections.linkedin_client_secret,
@@ -103,7 +226,106 @@ export function ConnectionsView({
     connections.radar_ingest_token,
     connections.apify_api_token,
     connections.dm_save_capture_enabled,
+    connections.ai_provider,
+    connections.ai_model,
+    connections.ai_base_url,
+    connections.ai_models_by_provider,
+    connections.ai_base_urls_by_provider,
   ]);
+
+  const activeAiMeta =
+    AI_PROVIDERS_META.find((p) => p.id === aiProvider) || AI_PROVIDERS_META[0];
+  const activeAiKeyStatus = connections.ai_keys_status?.[aiProvider];
+
+  const handleSelectAiProvider = (nextProvider: AiProviderId) => {
+    setAiProvider(nextProvider);
+    setAiModel(connections.ai_models_by_provider?.[nextProvider] || '');
+    setAiBaseUrl(connections.ai_base_urls_by_provider?.[nextProvider] || '');
+    setAiApiKeyInput('');
+    setAiTestResult(null);
+    setAiSaveMessage(null);
+  };
+
+  const handleSaveAiSettings = async () => {
+    if (!onSaveAiProvider) return;
+    setIsSavingAi(true);
+    setAiSaveMessage(null);
+    try {
+      const res = await onSaveAiProvider({
+        provider: aiProvider,
+        model: aiModel.trim(),
+        baseUrl: activeAiMeta.needsBaseUrl ? aiBaseUrl.trim() : undefined,
+        apiKey: aiApiKeyInput.trim() || undefined,
+      });
+      if (res.success) {
+        setAiApiKeyInput('');
+        setShowAiKey(false);
+        setAiSaveMessage({
+          ok: true,
+          text: `${activeAiMeta.label} ativado e salvo com criptografia.`,
+        });
+      } else {
+        setAiSaveMessage({
+          ok: false,
+          text: res.error || 'Erro ao salvar provedor de IA.',
+        });
+      }
+    } finally {
+      setIsSavingAi(false);
+    }
+  };
+
+  const handleClearSavedAiKey = async () => {
+    if (!onSaveAiProvider) return;
+    setIsSavingAi(true);
+    setAiSaveMessage(null);
+    try {
+      const res = await onSaveAiProvider({
+        provider: aiProvider,
+        model: aiModel.trim(),
+        baseUrl: activeAiMeta.needsBaseUrl ? aiBaseUrl.trim() : undefined,
+        clearKey: true,
+      });
+      if (res.success) {
+        setAiApiKeyInput('');
+        setAiSaveMessage({
+          ok: true,
+          text: `Chave salva de ${activeAiMeta.label} removida.`,
+        });
+      } else if (res.error) {
+        setAiSaveMessage({ ok: false, text: res.error });
+      }
+    } finally {
+      setIsSavingAi(false);
+    }
+  };
+
+  const handleTestAiConnection = async () => {
+    if (!onTestAiProvider) return;
+    setIsTestingAi(true);
+    setAiTestResult(null);
+    try {
+      const res = await onTestAiProvider({
+        provider: aiProvider,
+        model: aiModel.trim() || undefined,
+        baseUrl: activeAiMeta.needsBaseUrl ? aiBaseUrl.trim() || undefined : undefined,
+        apiKey: aiApiKeyInput.trim() || undefined,
+      });
+      if (res.ok) {
+        setAiTestResult({
+          ok: true,
+          text: `Conectado (${res.model}) em ${res.latencyMs ?? 0}ms`,
+        });
+      } else {
+        setAiTestResult({
+          ok: false,
+          text: res.error || 'Falha ao conectar com o provedor.',
+        });
+      }
+    } finally {
+      setIsTestingAi(false);
+    }
+  };
 
   const copyToClipboard = (text: string) => {
     navigator.clipboard.writeText(text);
@@ -242,6 +464,228 @@ export function ConnectionsView({
       </div>
 
       <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+        {/* ========================================= */}
+        {/* 0. PROVEDOR DE IA & API KEYS (SEGURO)     */}
+        {/* ========================================= */}
+        <div className="md:col-span-2 p-5 sm:p-6 rounded-[22px] bg-[#161616] border border-[#222222] flex flex-col gap-4">
+          <div className="flex items-start justify-between gap-2 flex-wrap">
+            <div className="flex items-center gap-3">
+              <div className="size-10 rounded-full bg-[#212121] border border-[#2c2c2c] flex items-center justify-center shrink-0 text-[#ececec]">
+                <Cpu size={16} />
+              </div>
+              <div className="flex flex-col">
+                <div className="flex items-center gap-2 flex-wrap">
+                  <span className="font-semibold text-[#ececec] text-sm">
+                    Provedor de IA &amp; API Keys
+                  </span>
+                  <span className="px-2.5 py-0.5 rounded-full text-[10px] font-mono font-medium bg-[#212121] text-[#b5b5b5] border border-[#2c2c2c]">
+                    Padrão: Gemini
+                  </span>
+                </div>
+                <span className="text-[#7a7a7a] text-xs mt-0.5">
+                  Escolha qual LLM gera seus posts, ideias e análises — ou alterne quando quiser com armazenamento criptografado.
+                </span>
+              </div>
+            </div>
+
+            {activeAiKeyStatus?.configured ? (
+              <span className="flex items-center gap-1.5 text-xs text-[#7ae6a0] font-mono px-2.5 py-1 rounded-full bg-[#212121] border border-[#2c2c2c]">
+                <CheckCircle2 size={12} />
+                <span>
+                  {activeAiKeyStatus.source === 'saved' ? 'Chave salva' : 'Via variável'} (
+                  {activeAiKeyStatus.maskedKey})
+                </span>
+              </span>
+            ) : (
+              <span className="flex items-center gap-1.5 text-xs text-[#9a9a9a] font-mono px-2.5 py-1 rounded-full bg-[#212121] border border-[#2c2c2c]">
+                <Key size={12} />
+                <span>Chave pendente</span>
+              </span>
+            )}
+          </div>
+
+          {/* Seletor de provedor */}
+          <div className="flex flex-wrap gap-2">
+            {AI_PROVIDERS_META.map((provider) => {
+              const isSelected = aiProvider === provider.id;
+              const isConfigured = Boolean(connections.ai_keys_status?.[provider.id]?.configured);
+              return (
+                <button
+                  key={provider.id}
+                  type="button"
+                  onClick={() => handleSelectAiProvider(provider.id)}
+                  className={`flex items-center gap-2 px-3 py-1.5 rounded-full text-xs font-medium border transition-colors cursor-pointer ${
+                    isSelected
+                      ? 'bg-[#ececec] text-[#0a0a0a] border-[#ececec]'
+                      : 'bg-[#1c1c1c] text-[#b5b5b5] border-[#2a2a2a] hover:border-[#404040] hover:text-[#ececec]'
+                  }`}
+                >
+                  <span
+                    className={`size-1.5 rounded-full ${
+                      isConfigured ? 'bg-[#7ae6a0]' : isSelected ? 'bg-[#666666]' : 'bg-[#444444]'
+                    }`}
+                  />
+                  <span>{provider.label}</span>
+                  {provider.badge && (
+                    <span
+                      className={`text-[10px] font-mono ${
+                        isSelected ? 'text-[#555555]' : 'text-[#777777]'
+                      }`}
+                    >
+                      · {provider.badge}
+                    </span>
+                  )}
+                </button>
+              );
+            })}
+          </div>
+
+          {/* Campos de chave, modelo e URL */}
+          <div
+            className={`grid grid-cols-1 gap-3 ${
+              activeAiMeta.needsBaseUrl ? 'md:grid-cols-3' : 'md:grid-cols-2'
+            }`}
+          >
+            <div className="flex flex-col gap-1.5">
+              <div className="flex items-center justify-between gap-2">
+                <label className="text-[11px] font-mono text-[#7a7a7a]">
+                  API Key ({activeAiMeta.label})
+                </label>
+                {activeAiMeta.docsUrl && (
+                  <a
+                    href={activeAiMeta.docsUrl}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="text-[10px] font-mono text-[#8a8a8a] hover:text-[#ececec] flex items-center gap-1"
+                  >
+                    <span>Gerar chave</span>
+                    <ExternalLink size={10} />
+                  </a>
+                )}
+              </div>
+              <div className="flex items-center gap-1.5">
+                <input
+                  type={showAiKey ? 'text' : 'password'}
+                  value={aiApiKeyInput}
+                  onChange={(e) => setAiApiKeyInput(e.target.value)}
+                  autoComplete="new-password"
+                  placeholder={
+                    activeAiKeyStatus?.configured
+                      ? 'Chave já configurada — digite outra para alterar'
+                      : activeAiMeta.keyPlaceholder
+                  }
+                  className="flex-1 px-3.5 py-2.5 rounded-[14px] bg-[#1c1c1c] border border-[#2a2a2a] text-[#ececec] placeholder:text-[#6f6f6f] text-xs font-mono focus:outline-none focus:border-[#4a4a4a] transition-colors"
+                />
+                <button
+                  type="button"
+                  onClick={() => setShowAiKey((prev) => !prev)}
+                  className="p-2.5 rounded-[14px] bg-[#212121] hover:bg-[#2a2a2a] border border-[#2c2c2c] text-[#b5b5b5] hover:text-[#ececec] cursor-pointer shrink-0"
+                  title={showAiKey ? 'Ocultar chave' : 'Mostrar chave'}
+                >
+                  {showAiKey ? <EyeOff size={13} /> : <Eye size={13} />}
+                </button>
+              </div>
+            </div>
+
+            <div className="flex flex-col gap-1.5">
+              <label className="text-[11px] font-mono text-[#7a7a7a]">
+                Modelo (opcional)
+              </label>
+              <input
+                type="text"
+                value={aiModel}
+                onChange={(e) => setAiModel(e.target.value)}
+                placeholder={`Padrão: ${activeAiMeta.defaultModel}`}
+                className="px-3.5 py-2.5 rounded-[14px] bg-[#1c1c1c] border border-[#2a2a2a] text-[#ececec] placeholder:text-[#6f6f6f] text-xs font-mono focus:outline-none focus:border-[#4a4a4a] transition-colors"
+              />
+            </div>
+
+            {activeAiMeta.needsBaseUrl && (
+              <div className="flex flex-col gap-1.5">
+                <label className="text-[11px] font-mono text-[#7a7a7a]">
+                  Base URL (OpenAI-compatible)
+                </label>
+                <input
+                  type="url"
+                  value={aiBaseUrl}
+                  onChange={(e) => setAiBaseUrl(e.target.value)}
+                  placeholder={activeAiMeta.defaultBaseUrl || 'https://...'}
+                  className="px-3.5 py-2.5 rounded-[14px] bg-[#1c1c1c] border border-[#2a2a2a] text-[#ececec] placeholder:text-[#6f6f6f] text-xs font-mono focus:outline-none focus:border-[#4a4a4a] transition-colors"
+                />
+              </div>
+            )}
+          </div>
+
+          {/* Ações do Provedor */}
+          <div className="flex items-center justify-between flex-wrap gap-3 pt-1">
+            <div className="flex items-center flex-wrap gap-2">
+              <button
+                type="button"
+                disabled={isSavingAi || !onSaveAiProvider}
+                onClick={handleSaveAiSettings}
+                className="flex items-center gap-1.5 px-4 py-2 rounded-full text-xs font-medium bg-[#f2f2f2] hover:bg-white text-[#0a0a0a] transition-colors cursor-pointer disabled:opacity-50"
+              >
+                {isSavingAi ? <Loader2 size={13} className="animate-spin" /> : <Check size={13} />}
+                <span>Salvar Provedor / Chave</span>
+              </button>
+
+              <button
+                type="button"
+                disabled={isTestingAi || !onTestAiProvider}
+                onClick={handleTestAiConnection}
+                className="flex items-center gap-1.5 px-3.5 py-2 rounded-full text-xs font-medium bg-[#212121] hover:bg-[#2a2a2a] border border-[#2c2c2c] text-[#ececec] transition-colors cursor-pointer disabled:opacity-50"
+              >
+                {isTestingAi ? <Loader2 size={13} className="animate-spin" /> : <Zap size={13} />}
+                <span>Testar Conexão</span>
+              </button>
+
+              {activeAiKeyStatus?.source === 'saved' && (
+                <button
+                  type="button"
+                  disabled={isSavingAi}
+                  onClick={handleClearSavedAiKey}
+                  className="flex items-center gap-1.5 px-3.5 py-2 rounded-full text-xs font-medium bg-transparent hover:bg-[#251818] border border-[#3a2222] text-[#f87171] transition-colors cursor-pointer disabled:opacity-50"
+                >
+                  <Trash2 size={12} />
+                  <span>Remover chave salva</span>
+                </button>
+              )}
+            </div>
+
+            <span className="text-[10px] font-mono text-[#727272] flex items-center gap-1.5">
+              <ShieldCheck size={12} className="text-[#7ae6a0]" />
+              <span>Criptografia AES-256-GCM no servidor — chaves nunca voltam para o navegador.</span>
+            </span>
+          </div>
+
+          {(aiSaveMessage || aiTestResult) && (
+            <div className="flex flex-col gap-1.5">
+              {aiSaveMessage && (
+                <div
+                  className={`text-xs px-3.5 py-2 rounded-[12px] border font-mono ${
+                    aiSaveMessage.ok
+                      ? 'bg-[#132217] border-[#21402a] text-[#7ae6a0]'
+                      : 'bg-[#261616] border-[#442323] text-[#f87171]'
+                  }`}
+                >
+                  {aiSaveMessage.text}
+                </div>
+              )}
+              {aiTestResult && (
+                <div
+                  className={`text-xs px-3.5 py-2 rounded-[12px] border font-mono ${
+                    aiTestResult.ok
+                      ? 'bg-[#132217] border-[#21402a] text-[#7ae6a0]'
+                      : 'bg-[#261616] border-[#442323] text-[#f87171]'
+                  }`}
+                >
+                  {aiTestResult.text}
+                </div>
+              )}
+            </div>
+          )}
+        </div>
+
         {/* X (Twitter) Connection Card */}
         <div className="flex flex-col justify-between p-5 sm:p-6 rounded-[22px] bg-[#161616] border border-[#222222] gap-4">
           <div className="flex flex-col gap-3.5">

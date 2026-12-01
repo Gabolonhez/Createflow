@@ -68,6 +68,8 @@ import {
   updateCapturedPostStatusAction,
   deleteCapturedPostAction,
   regenerateRadarTokenAction,
+  saveAiProviderConfigAction,
+  testAiProviderConnectionAction,
 } from './actions';
 
 import type {
@@ -91,6 +93,7 @@ import type {
   CapturedPost,
   CapturedMediaType,
   CapturedPostStatus,
+  AiProviderUpdateInput,
 } from '@/types';
 
 interface DashboardProps {
@@ -598,6 +601,17 @@ export default function Dashboard({
     await saveConnectionsAction(cfg);
     setConnections((prev) => ({ ...prev, ...cfg }));
     showToast('Configurações de conexões salvas!');
+  };
+
+  const handleSaveAiProvider = async (input: AiProviderUpdateInput) => {
+    const res = await saveAiProviderConfigAction(input);
+    if (res.success && res.aiSettings) {
+      setConnections((prev) => ({ ...prev, ...res.aiSettings }));
+      showToast('Configurações do provedor de IA salvas com segurança!');
+    } else if (res.error) {
+      showToast(res.error);
+    }
+    return res;
   };
 
   // Handlers for Auto-DM & Growth Funnels
@@ -1120,6 +1134,8 @@ export default function Dashboard({
             <ConnectionsView
               connections={connections}
               onSaveConnections={handleSaveConnections}
+              onSaveAiProvider={handleSaveAiProvider}
+              onTestAiProvider={testAiProviderConnectionAction}
             />
           )}
         </div>

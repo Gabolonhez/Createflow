@@ -46,7 +46,14 @@ import {
   upsertCapturedPosts,
   updateCapturedPostStatus,
   deleteCapturedPost,
+  saveAiProviderConfig,
 } from '@/lib/db';
+import { testAiProviderConnection } from '@/lib/gemini';
+import type {
+  AiProviderId,
+  AiProviderUpdateInput,
+  ClientAiSettings,
+} from '@/types';
 import {
   generateCreatorPost,
   rewriteInVoice,
@@ -643,6 +650,41 @@ export async function saveConnectionsAction(connections: Partial<ConnectionsConf
     return { success: true };
   } catch (err: any) {
     return { error: err.message || 'Falha ao salvar conexões.' };
+  }
+}
+
+export async function saveAiProviderConfigAction(input: AiProviderUpdateInput): Promise<{
+  success?: boolean;
+  aiSettings?: ClientAiSettings;
+  error?: string;
+}> {
+  try {
+    const aiSettings = await saveAiProviderConfig(input);
+    revalidatePath('/');
+    return { success: true, aiSettings };
+  } catch (err: unknown) {
+    return {
+      error: err instanceof Error ? err.message : 'Falha ao salvar configurações do provedor de IA.',
+    };
+  }
+}
+
+export async function testAiProviderConnectionAction(input?: AiProviderUpdateInput): Promise<{
+  ok: boolean;
+  provider: AiProviderId;
+  model: string;
+  latencyMs?: number;
+  error?: string;
+}> {
+  try {
+    return await testAiProviderConnection(input);
+  } catch (err: unknown) {
+    return {
+      ok: false,
+      provider: input?.provider || 'gemini',
+      model: input?.model || '',
+      error: err instanceof Error ? err.message : 'Falha ao testar conexão com provedor de IA.',
+    };
   }
 }
 

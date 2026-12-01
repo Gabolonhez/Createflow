@@ -144,6 +144,38 @@ export interface AiLearning {
   created_at: string;
 }
 
+export type AiProviderId =
+  | 'gemini'
+  | 'anthropic'
+  | 'openai'
+  | 'deepseek'
+  | 'opencode'
+  | 'openrouter'
+  | 'custom';
+
+export interface AiProviderKeyStatus {
+  configured: boolean;
+  maskedKey?: string;
+  source?: 'saved' | 'env';
+}
+
+export interface AiProviderUpdateInput {
+  provider: AiProviderId;
+  model?: string;
+  baseUrl?: string;
+  apiKey?: string;
+  clearKey?: boolean;
+}
+
+export interface ClientAiSettings {
+  ai_provider: AiProviderId;
+  ai_model: string;
+  ai_base_url: string;
+  ai_models_by_provider: Partial<Record<AiProviderId, string>>;
+  ai_base_urls_by_provider: Partial<Record<AiProviderId, string>>;
+  ai_keys_status: Partial<Record<AiProviderId, AiProviderKeyStatus>>;
+}
+
 export interface ConnectionsConfig {
   id: string;
   x_connected: boolean;
@@ -174,6 +206,12 @@ export interface ConnectionsConfig {
   radar_ingest_token?: string;
   apify_api_token?: string;
   dm_save_capture_enabled?: boolean;
+  ai_provider?: AiProviderId;
+  ai_model?: string;
+  ai_base_url?: string;
+  ai_models_by_provider?: Partial<Record<AiProviderId, string>>;
+  ai_base_urls_by_provider?: Partial<Record<AiProviderId, string>>;
+  ai_keys_status?: Partial<Record<AiProviderId, AiProviderKeyStatus>>;
 }
 
 export interface MediaAsset {
