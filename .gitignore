@@ -46,3 +46,7 @@ next-env.d.ts
 # cloudflare / open-next
 .open-next/
 .wrangler/
+
+# 3d video studio outputs
+/video-3d-studio/out/
+video-3d-studio/**/__pycache__/
