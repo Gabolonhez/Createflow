@@ -7,15 +7,18 @@ export interface InstagramProfile {
   profile_picture_url?: string;
 }
 
+export const INSTAGRAM_OAUTH_SCOPES = [
+  'instagram_business_basic',
+  'instagram_business_manage_messages',
+  'instagram_business_manage_comments',
+  'instagram_business_manage_insights',
+  'instagram_business_content_publish',
+] as const;
+
 export function getOAuthUrl(redirectUri: string): string {
   const clientId = process.env.INSTAGRAM_APP_ID || process.env.INSTAGRAM_CLIENT_ID || '1679209616511892';
 
-  const scope = [
-    'instagram_business_basic',
-    'instagram_business_manage_messages',
-    'instagram_business_manage_comments',
-    'instagram_business_manage_insights',
-  ].join(',');
+  const scope = INSTAGRAM_OAUTH_SCOPES.join(',');
 
   return `https://api.instagram.com/oauth/authorize?client_id=${clientId}&redirect_uri=${encodeURIComponent(
     redirectUri
@@ -172,6 +175,46 @@ export async function getMediaList(instagramUserId: string, accessToken: string)
   return data.data || [];
 }
 
+export async function waitForInstagramMediaContainer(
+  creationId: string,
+  accessToken: string,
+  options?: { maxAttempts?: number; intervalMs?: number; fetchFn?: typeof fetch }
+): Promise<void> {
+  const maxAttempts = options?.maxAttempts ?? 20;
+  const intervalMs = options?.intervalMs ?? 3000;
+  const fetchFn = options?.fetchFn ?? fetch;
+
+  for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+    const statusUrl = `${BASE_URL}/${creationId}?fields=status_code,status&access_token=${accessToken}`;
+    const res = await fetchFn(statusUrl);
+    if (!res.ok) {
+      const err = await res.json().catch(() => ({}));
+      throw new Error(`Erro ao verificar status do container no Instagram: ${JSON.stringify(err)}`);
+    }
+
+    const data = await res.json();
+    const statusCode = data?.status_code;
+
+    if (statusCode === 'FINISHED' || statusCode === 'PUBLISHED') {
+      return;
+    }
+
+    if (statusCode === 'ERROR' || statusCode === 'EXPIRED') {
+      throw new Error(
+        `Container do Instagram falhou (${statusCode}): ${data?.status || JSON.stringify(data)}`
+      );
+    }
+
+    if (attempt < maxAttempts) {
+      await new Promise((resolve) => setTimeout(resolve, intervalMs));
+    }
+  }
+
+  throw new Error(
+    'Tempo limite excedido aguardando o Instagram processar o vídeo do Reels. Verifique o formato (MP4 H.264/AAC) e tente novamente.'
+  );
+}
+
 export async function publishInstagramMedia(
   instagramUserId: string,
   accessToken: string,
@@ -192,9 +235,9 @@ export async function publishInstagramMedia(
   const containerData = await resContainer.json();
   const creationId = containerData.id;
 
-  // Vídeos e Reels exigem tempo de processamento pelos servidores do Instagram
+  // Vídeos e Reels exigem processamento assíncrono pelos servidores do Instagram
   if (mediaType === 'REELS') {
-    await new Promise((resolve) => setTimeout(resolve, 7000));
+    await waitForInstagramMediaContainer(creationId, accessToken);
   }
 
   const publishUrl = `${BASE_URL}/${instagramUserId}/media_publish?creation_id=${creationId}&access_token=${accessToken}`;

@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { getOAuthUrl } from '@/lib/instagram';
+import { INSTAGRAM_OAUTH_SCOPES } from '@/lib/instagram';
 import { getConnectionsConfig } from '@/lib/db';
 
 export const dynamic = 'force-dynamic';
@@ -20,12 +20,7 @@ export async function GET(req: NextRequest) {
       process.env.INSTAGRAM_CLIENT_ID ||
       '1679209616511892';
 
-    const scope = [
-      'instagram_business_basic',
-      'instagram_business_manage_messages',
-      'instagram_business_manage_comments',
-      'instagram_business_manage_insights',
-    ].join(',');
+    const scope = INSTAGRAM_OAUTH_SCOPES.join(',');
 
     const authUrl = `https://api.instagram.com/oauth/authorize?client_id=${clientId}&redirect_uri=${encodeURIComponent(
       redirectUri

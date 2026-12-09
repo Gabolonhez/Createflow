@@ -16,7 +16,8 @@ import {
   ExternalLink,
   Layers,
 } from 'lucide-react';
-import { listMediaAssetsAction, deleteMediaAssetAction, uploadPostImageAction } from '@/app/actions';
+import { listMediaAssetsAction, deleteMediaAssetAction } from '@/app/actions';
+import { uploadMediaFileToStorage } from '@/lib/media-upload';
 import { AiImageModal } from './AiImageModal';
 import type { MediaAsset } from '@/types';
 
@@ -70,9 +71,7 @@ export function MediaLibraryView({
     setIsUploading(true);
     setUploadError(null);
     try {
-      const formData = new FormData();
-      formData.append('file', file);
-      const res = await uploadPostImageAction(formData);
+      const res = await uploadMediaFileToStorage(file);
       if (res.error) {
         setUploadError(res.error);
       } else {

@@ -26,6 +26,7 @@ import {
 } from 'lucide-react';
 import { InstagramLogo, TikTokLogo, LinkedInLogo, XLogo } from './BrandIcons';
 import { processRecordedVideoAction, createPostFromVideoAction, publishPostNowAction } from '@/app/actions';
+import { uploadMediaFileToStorage } from '@/lib/media-upload';
 import { MediaLibraryView } from './MediaLibraryView';
 import type { VideoAnalysisResult, VideoSubtitleCue, VideoCutSegment, Platform } from '@/types';
 
@@ -139,12 +140,20 @@ export function VideoStudioView({
     setIsProcessing(true);
     setProcessingError(null);
     try {
-      const formData = new FormData();
+      let targetMediaUrl = videoUrl;
       if (videoFile) {
-        formData.append('file', videoFile);
-      } else {
-        formData.append('mediaUrl', videoUrl);
+        const up = await uploadMediaFileToStorage(videoFile);
+        if (up.error || !up.url) {
+          setProcessingError(up.error || 'Falha ao enviar vídeo para o Storage.');
+          return;
+        }
+        targetMediaUrl = up.url;
+        setVideoUrl(up.url);
+        setVideoFile(null);
       }
+
+      const formData = new FormData();
+      formData.append('mediaUrl', targetMediaUrl);
       formData.append('scriptContext', scriptContext);
 
       const res = await processRecordedVideoAction(formData);

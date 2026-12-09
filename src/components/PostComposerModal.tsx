@@ -32,7 +32,8 @@ import { MediaLibraryView } from './MediaLibraryView';
 import { AiImageModal } from './AiImageModal';
 import { generateXIntentUrl } from '@/lib/twitter';
 import { generateLinkedInIntentUrl } from '@/lib/linkedin';
-import { uploadPostImageAction, translatePostAction } from '@/app/actions';
+import { translatePostAction } from '@/app/actions';
+import { uploadMediaFileToStorage, isVideoMediaUrl } from '@/lib/media-upload';
 import { detectAiMarkers, humanizeText } from '@/lib/humanizer';
 import type { CreatorPost, Platform, ThreadStyle, DmCampaign, DmAutomationPlatform } from '@/types';
 
@@ -105,9 +106,7 @@ export function PostComposerModal({
     setIsUploadingImage(true);
     setUploadError(null);
     try {
-      const formData = new FormData();
-      formData.append('file', file);
-      const res = await uploadPostImageAction(formData);
+      const res = await uploadMediaFileToStorage(file);
       if (res.error) {
         setUploadError(res.error);
       } else if (res.url) {
@@ -1022,14 +1021,23 @@ export function PostComposerModal({
                 {/* Media Preview thumbnail if attached */}
                 {mediaUrl && (
                   <div className="flex items-center gap-3 p-2 rounded-xl bg-[#111111] border border-[#242424]">
-                    <img
-                      src={mediaUrl}
-                      alt="Anexo"
-                      className="size-10 rounded-lg object-cover border border-[#2c2c2c] bg-black"
-                      onError={(e) => {
-                        (e.target as HTMLElement).style.display = 'none';
-                      }}
-                    />
+                    {isVideoMediaUrl(mediaUrl) ? (
+                      <video
+                        src={mediaUrl}
+                        muted
+                        preload="metadata"
+                        className="size-10 rounded-lg object-cover border border-[#2c2c2c] bg-black"
+                      />
+                    ) : (
+                      <img
+                        src={mediaUrl}
+                        alt="Anexo"
+                        className="size-10 rounded-lg object-cover border border-[#2c2c2c] bg-black"
+                        onError={(e) => {
+                          (e.target as HTMLElement).style.display = 'none';
+                        }}
+                      />
+                    )}
                     <div className="flex flex-col min-w-0 flex-1">
                       <span className="text-[11px] font-mono text-[#7ae6a0] flex items-center gap-1">
                         <Check size={11} /> Mídia pronta e anexada

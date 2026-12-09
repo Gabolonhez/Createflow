@@ -298,7 +298,7 @@ export async function publishPostNowAction(postId: string) {
           const mediaUrl = post.mediaUrls[0];
           const isVideo =
             Boolean(post.videoAnalysis) ||
-            /\.(mp4|mov|webm|avi)$/i.test(mediaUrl) ||
+            /\.(mp4|mov|webm|avi|m4v)(\?|$)/i.test(mediaUrl) ||
             mediaUrl.includes('video');
           const igCaption = post.text;
 
@@ -749,6 +749,59 @@ export async function uploadPostImageAction(formData: FormData) {
     return { success: true, url: publicData.publicUrl };
   } catch (err: any) {
     return { error: err.message || 'Falha no upload da imagem.' };
+  }
+}
+
+export async function createMediaUploadUrlAction(
+  fileName: string,
+  contentType?: string
+): Promise<{
+  success?: boolean;
+  signedUrl?: string;
+  publicUrl?: string;
+  path?: string;
+  error?: string;
+}> {
+  try {
+    const trimmedName = fileName?.trim();
+    if (!trimmedName) {
+      return { error: 'Nome do arquivo não informado.' };
+    }
+
+    const normalizedType = (contentType || '').toLowerCase().trim();
+    const isAllowedMime =
+      normalizedType.startsWith('image/') || normalizedType.startsWith('video/');
+    const isAllowedExt = /\.(png|jpe?g|webp|gif|mp4|mov|webm|avi|m4v)$/i.test(trimmedName);
+
+    if (!isAllowedMime && !isAllowedExt) {
+      return { error: 'Tipo de arquivo não suportado. Envie uma imagem ou vídeo.' };
+    }
+
+    const cleanName = trimmedName.replace(/[^a-zA-Z0-9.-]/g, '_');
+    const path = `${Date.now()}_${cleanName}`;
+
+    const { data, error } = await supabase.storage
+      .from('post_media')
+      .createSignedUploadUrl(path, { upsert: true });
+
+    if (error || !data?.signedUrl) {
+      return { error: error?.message || 'Falha ao gerar URL assinada de upload.' };
+    }
+
+    const { data: publicData } = supabase.storage
+      .from('post_media')
+      .getPublicUrl(path);
+
+    return {
+      success: true,
+      signedUrl: data.signedUrl,
+      publicUrl: publicData.publicUrl,
+      path,
+    };
+  } catch (err: unknown) {
+    return {
+      error: err instanceof Error ? err.message : 'Falha ao preparar URL de upload.',
+    };
   }
 }
 
