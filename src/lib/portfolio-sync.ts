@@ -49,6 +49,23 @@ function resolvePriceLabel(pricing: PortfolioResourcePricing): string {
   return 'Grátis';
 }
 
+function extractFirstUrl(text?: string | null): string | null {
+  if (!text) return null;
+  const match = text.match(/https?:\/\/[^\s<>()]+/i);
+  return match ? match[0] : null;
+}
+
+function resolveStableThumbnail(
+  cardImageUrl?: string | null,
+  postThumbnail?: string | null
+): string | null {
+  const candidate = cardImageUrl?.trim() || postThumbnail?.trim() || '';
+  if (!candidate) return null;
+  // Evita URLs temporárias do CDN do Instagram/Facebook que expiram e quebram o card
+  if (/cdninstagram\.com|fbcdn\.net/i.test(candidate)) return null;
+  return candidate;
+}
+
 export function buildPortfolioResourcePayload(
   campaign: DmCampaign,
   options: PortfolioSyncOptions
@@ -66,8 +83,11 @@ export function buildPortfolioResourcePayload(
 
   const pricing: PortfolioResourcePricing = options.pricing || 'gratis';
   const category: PortfolioResourceCategory = options.category || 'IA';
-  const primaryKeyword = campaign.keywords?.[0]?.trim().toUpperCase() || null;
+  const primaryKeyword =
+    campaign.keywords?.[0]?.replace(/^#+/, '').trim().toUpperCase() || null;
   const slug = slugifyPortfolioResource(primaryKeyword || title);
+  const resolvedUrl =
+    campaign.targetUrl?.trim() || extractFirstUrl(campaign.dmMessage) || null;
 
   return {
     title,
@@ -78,10 +98,12 @@ export function buildPortfolioResourcePayload(
     pricing,
     price: resolvePriceLabel(pricing),
     keyword: primaryKeyword,
-    url: campaign.targetUrl?.trim() || null,
+    url: resolvedUrl,
     video_url: campaign.postUrl?.trim() || null,
-    thumbnail_url:
-      campaign.cardImageUrl?.trim() || campaign.postThumbnail?.trim() || null,
+    thumbnail_url: resolveStableThumbnail(
+      campaign.cardImageUrl,
+      campaign.postThumbnail
+    ),
     is_pinned: Boolean(options.isPinned),
     is_new: true,
   };

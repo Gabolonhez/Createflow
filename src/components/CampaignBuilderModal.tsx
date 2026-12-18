@@ -162,14 +162,14 @@ export function CampaignBuilderModal({
   );
   const [newReplyInput, setNewReplyInput] = useState('');
 
-  // Portfolio /links & Discord Auto-Publish
-  const [publishToPortfolio, setPublishToPortfolio] = useState(false);
+  // Portfolio /links & Discord Auto-Publish (ligado automaticamente em novas campanhas)
+  const [publishToPortfolio, setPublishToPortfolio] = useState(!campaignToEdit);
   const [portfolioCategory, setPortfolioCategory] = useState<PortfolioResourceCategory>('IA');
   const [portfolioTitle, setPortfolioTitle] = useState('');
   const [portfolioDescription, setPortfolioDescription] = useState('');
   const [portfolioPricing, setPortfolioPricing] = useState<PortfolioResourcePricing>('gratis');
   const [portfolioPinned, setPortfolioPinned] = useState(false);
-  const [notifyDiscord, setNotifyDiscord] = useState(false);
+  const [notifyDiscord, setNotifyDiscord] = useState(!campaignToEdit);
 
   // Modals for Templates and Clone
   const [isTemplatesOpen, setIsTemplatesOpen] = useState(false);
@@ -251,13 +251,14 @@ export function CampaignBuilderModal({
       setRequireFollow(false);
       setFollowUpEnabled(false);
     }
-    setPublishToPortfolio(false);
+    const isNewCampaign = !campaignToEdit?.id || campaignToEdit.id.trim() === '';
+    setPublishToPortfolio(isNewCampaign);
     setPortfolioCategory('IA');
     setPortfolioTitle('');
     setPortfolioDescription('');
     setPortfolioPricing('gratis');
     setPortfolioPinned(false);
-    setNotifyDiscord(false);
+    setNotifyDiscord(isNewCampaign);
   }, [campaignToEdit, isOpen]);
 
   const applyPreset = (tpl: DmPresetTemplate) => {
