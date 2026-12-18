@@ -87,6 +87,7 @@ import type {
   SprayVariant,
   DmCampaign,
   DmLog,
+  PortfolioSyncOptions,
   TrackedLinkItem,
   SocialConversation,
   MonitoredProfile,
@@ -615,8 +616,11 @@ export default function Dashboard({
   };
 
   // Handlers for Auto-DM & Growth Funnels
-  const handleSaveDmCampaign = async (campaignData: Partial<DmCampaign>) => {
-    const res = await saveDmCampaignAction(campaignData);
+  const handleSaveDmCampaign = async (
+    campaignData: Partial<DmCampaign>,
+    portfolioSync?: PortfolioSyncOptions
+  ) => {
+    const res = await saveDmCampaignAction(campaignData, portfolioSync);
     if (res.success && res.campaign) {
       setDmCampaigns((prev) => {
         const idx = prev.findIndex((c) => c.id === res.campaign!.id);
@@ -627,7 +631,24 @@ export default function Dashboard({
         }
         return [res.campaign!, ...prev];
       });
-      showToast('Campanha de Auto-DM salva com sucesso!');
+
+      if (portfolioSync?.enabled) {
+        if (res.portfolioSync?.synced) {
+          showToast(
+            res.portfolioSync.discordNotified
+              ? 'Campanha salva, publicada no /links e enviada ao Discord!'
+              : 'Campanha salva e publicada no /links do portfólio!'
+          );
+        } else {
+          showToast(
+            `Campanha salva, mas não publicou no /links: ${
+              res.portfolioSync?.error || 'erro desconhecido'
+            }`
+          );
+        }
+      } else {
+        showToast('Campanha de Auto-DM salva com sucesso!');
+      }
     } else {
       showToast(res.error || 'Erro ao salvar campanha');
     }

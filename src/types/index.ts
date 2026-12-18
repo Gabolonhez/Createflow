@@ -601,4 +601,33 @@ export type {
   VideoCrewJob,
 } from '@/lib/video-crew';
 
+export type PortfolioResourceCategory =
+  | 'Engenharia Reversa'
+  | 'IA'
+  | 'Dev'
+  | 'Mobile'
+  | 'Produtividade';
+
+export type PortfolioResourcePricing = 'gratis' | 'freemium' | 'pago';
+
+export interface PortfolioSyncOptions {
+  enabled: boolean;
+  category?: PortfolioResourceCategory;
+  title?: string;
+  description?: string;
+  pricing?: PortfolioResourcePricing;
+  isPinned?: boolean;
+  notifyDiscord?: boolean;
+}
+
+export interface PortfolioSyncResult {
+  synced: boolean;
+  slug?: string;
+  resourceUrl?: string;
+  keywordUrl?: string | null;
+  discordNotified?: boolean;
+  error?: string;
+}
+
+
 

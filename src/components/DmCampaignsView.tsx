@@ -27,11 +27,14 @@ import {
 } from 'lucide-react';
 import { InstagramLogo } from './BrandIcons';
 import { CampaignBuilderModal } from './CampaignBuilderModal';
-import type { DmCampaign } from '@/types';
+import type { DmCampaign, PortfolioSyncOptions } from '@/types';
 
 interface DmCampaignsViewProps {
   campaigns: DmCampaign[];
-  onSaveCampaign: (campaign: Partial<DmCampaign>) => Promise<void>;
+  onSaveCampaign: (
+    campaign: Partial<DmCampaign>,
+    portfolioSync?: PortfolioSyncOptions
+  ) => Promise<void>;
   onDeleteCampaign: (id: string) => Promise<void>;
   onToggleCampaign: (id: string, isActive: boolean) => Promise<void>;
   onNavigateToAnalytics?: () => void;

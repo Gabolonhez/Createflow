@@ -22,17 +22,31 @@ import {
   BookOpen,
   ArrowRight,
   Filter,
+  Globe,
+  Link2,
 } from 'lucide-react';
 import { InstagramLogo } from './BrandIcons';
 import { PostPicker } from './PostPicker';
 import { CAMPAIGN_PRESET_TEMPLATES, type DmPresetTemplate } from '@/lib/campaign-templates';
-import type { DmCampaign, DmAutomationPlatform, DmScope, DmMatchMode } from '@/types';
+import { slugifyPortfolioResource } from '@/lib/portfolio-sync';
+import type {
+  DmCampaign,
+  DmAutomationPlatform,
+  DmScope,
+  DmMatchMode,
+  PortfolioSyncOptions,
+  PortfolioResourceCategory,
+  PortfolioResourcePricing,
+} from '@/types';
 
 interface CampaignBuilderModalProps {
   isOpen: boolean;
   onClose: () => void;
   campaignToEdit?: DmCampaign | null;
-  onSave: (campaign: Partial<DmCampaign>) => Promise<void>;
+  onSave: (
+    campaign: Partial<DmCampaign>,
+    portfolioSync?: PortfolioSyncOptions
+  ) => Promise<void>;
   existingCampaigns?: DmCampaign[];
 }
 
@@ -148,6 +162,15 @@ export function CampaignBuilderModal({
   );
   const [newReplyInput, setNewReplyInput] = useState('');
 
+  // Portfolio /links & Discord Auto-Publish
+  const [publishToPortfolio, setPublishToPortfolio] = useState(false);
+  const [portfolioCategory, setPortfolioCategory] = useState<PortfolioResourceCategory>('IA');
+  const [portfolioTitle, setPortfolioTitle] = useState('');
+  const [portfolioDescription, setPortfolioDescription] = useState('');
+  const [portfolioPricing, setPortfolioPricing] = useState<PortfolioResourcePricing>('gratis');
+  const [portfolioPinned, setPortfolioPinned] = useState(false);
+  const [notifyDiscord, setNotifyDiscord] = useState(false);
+
   // Modals for Templates and Clone
   const [isTemplatesOpen, setIsTemplatesOpen] = useState(false);
   const [isCloneOpen, setIsCloneOpen] = useState(false);
@@ -228,6 +251,13 @@ export function CampaignBuilderModal({
       setRequireFollow(false);
       setFollowUpEnabled(false);
     }
+    setPublishToPortfolio(false);
+    setPortfolioCategory('IA');
+    setPortfolioTitle('');
+    setPortfolioDescription('');
+    setPortfolioPricing('gratis');
+    setPortfolioPinned(false);
+    setNotifyDiscord(false);
   }, [campaignToEdit, isOpen]);
 
   const applyPreset = (tpl: DmPresetTemplate) => {
@@ -335,41 +365,56 @@ export function CampaignBuilderModal({
           ? campaignToEdit.id.trim()
           : undefined;
 
-      await onSave({
-        id: targetCampaignId,
-        name,
-        platform: 'instagram',
-        accountId: '17841406769803181',
-        accountUsername: 'gabolonhez',
-        scope,
-        postId: scope === 'specific' ? postId : null,
-        postUrl: scope === 'specific' ? postUrl : null,
-        postThumbnail: scope === 'specific' ? postThumbnail : null,
-        keywords,
-        matchType,
-        dmTriggerEnabled,
-        dmMessage,
-        dmMessages: [dmMessage],
-        openingDmEnabled,
-        openingDmMessage,
-        openingDmButtonLabel,
-        cardImageUrl: cardOpen && cardImageUrl.trim() ? cardImageUrl.trim() : null,
-        cardTitle: cardOpen && cardTitle.trim() ? cardTitle.trim() : null,
-        cardSubtitle: cardOpen && cardSubtitle.trim() ? cardSubtitle.trim() : null,
-        linkButtonLabel: targetUrl.trim() ? (linkButtonLabel.trim() || 'Abrir link') : null,
-        targetUrl: targetUrl.trim() || null,
-        secondaryButtonLabel: secondLinkOpen && secondaryTargetUrl.trim() ? (secondaryButtonLabel.trim() || 'Abrir link') : null,
-        secondaryTargetUrl: secondLinkOpen && secondaryTargetUrl.trim() ? secondaryTargetUrl.trim() : null,
-        requireFollow,
-        followPromptMessage,
-        followPromptButtonLabel,
-        followUpEnabled,
-        followUpMessage,
-        followUpDelayMinutes,
-        publicReplyEnabled,
-        publicReplyMessages,
-        isActive: campaignToEdit?.isActive ?? true,
-      });
+      const portfolioSyncPayload: PortfolioSyncOptions | undefined = publishToPortfolio
+        ? {
+            enabled: true,
+            category: portfolioCategory,
+            title: portfolioTitle.trim() || undefined,
+            description: portfolioDescription.trim() || undefined,
+            pricing: portfolioPricing,
+            isPinned: portfolioPinned,
+            notifyDiscord,
+          }
+        : undefined;
+
+      await onSave(
+        {
+          id: targetCampaignId,
+          name,
+          platform: 'instagram',
+          accountId: '17841406769803181',
+          accountUsername: 'gabolonhez',
+          scope,
+          postId: scope === 'specific' ? postId : null,
+          postUrl: scope === 'specific' ? postUrl : null,
+          postThumbnail: scope === 'specific' ? postThumbnail : null,
+          keywords,
+          matchType,
+          dmTriggerEnabled,
+          dmMessage,
+          dmMessages: [dmMessage],
+          openingDmEnabled,
+          openingDmMessage,
+          openingDmButtonLabel,
+          cardImageUrl: cardOpen && cardImageUrl.trim() ? cardImageUrl.trim() : null,
+          cardTitle: cardOpen && cardTitle.trim() ? cardTitle.trim() : null,
+          cardSubtitle: cardOpen && cardSubtitle.trim() ? cardSubtitle.trim() : null,
+          linkButtonLabel: targetUrl.trim() ? (linkButtonLabel.trim() || 'Abrir link') : null,
+          targetUrl: targetUrl.trim() || null,
+          secondaryButtonLabel: secondLinkOpen && secondaryTargetUrl.trim() ? (secondaryButtonLabel.trim() || 'Abrir link') : null,
+          secondaryTargetUrl: secondLinkOpen && secondaryTargetUrl.trim() ? secondaryTargetUrl.trim() : null,
+          requireFollow,
+          followPromptMessage,
+          followPromptButtonLabel,
+          followUpEnabled,
+          followUpMessage,
+          followUpDelayMinutes,
+          publicReplyEnabled,
+          publicReplyMessages,
+          isActive: campaignToEdit?.isActive ?? true,
+        },
+        portfolioSyncPayload
+      );
       onClose();
     } finally {
       setIsSubmitting(false);
@@ -997,6 +1042,150 @@ export function CampaignBuilderModal({
                       </div>
                     ))}
                   </div>
+                </div>
+              )}
+            </div>
+
+            {/* Step 7: Publicar no /links do Portfólio & Discord */}
+            <div className="space-y-3 pt-4 border-t border-[#1f1f1f]">
+              <div className="flex items-center justify-between gap-3">
+                <div>
+                  <span className="text-xs font-mono text-[#6f6f6f] uppercase tracking-wider flex items-center gap-1.5">
+                    <Globe size={12} className="text-[#0c8ce9]" />
+                    07 // Publicar no /links do Portfólio
+                  </span>
+                  <p className="text-xs text-[#9a9a9a]">
+                    Ao salvar, cria ou atualiza automaticamente a ferramenta em gabrielbolonhez.com/links.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setPublishToPortfolio(!publishToPortfolio)}
+                  aria-label="Publicar no /links do Portfólio"
+                  className={`relative w-11 h-6 rounded-full transition-colors shrink-0 ${
+                    publishToPortfolio ? 'bg-[#0c8ce9]' : 'bg-[#333333]'
+                  }`}
+                >
+                  <span
+                    className={`absolute top-1 left-1 size-4 rounded-full bg-white transition-transform ${
+                      publishToPortfolio ? 'translate-x-5' : 'translate-x-0'
+                    }`}
+                  />
+                </button>
+              </div>
+
+              {publishToPortfolio && (
+                <div className="p-3.5 rounded-[18px] bg-[#161616] border border-[#242424] space-y-3 animate-in fade-in duration-150">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <div>
+                      <label className="block text-[11px] text-[#9a9a9a] mb-1">
+                        Categoria no /links
+                      </label>
+                      <select
+                        value={portfolioCategory}
+                        onChange={(e) =>
+                          setPortfolioCategory(e.target.value as PortfolioResourceCategory)
+                        }
+                        className="w-full px-3 py-2 rounded-xl bg-[#1c1c1c] border border-[#2a2a2a] text-xs text-[#ececec] focus:outline-none focus:border-[#4e4e4e]"
+                      >
+                        <option value="IA">IA</option>
+                        <option value="Engenharia Reversa">Engenharia Reversa</option>
+                        <option value="Dev">Dev</option>
+                        <option value="Mobile">Mobile</option>
+                        <option value="Produtividade">Produtividade</option>
+                      </select>
+                    </div>
+
+                    <div>
+                      <label className="block text-[11px] text-[#9a9a9a] mb-1">
+                        Acesso / Preço
+                      </label>
+                      <select
+                        value={portfolioPricing}
+                        onChange={(e) =>
+                          setPortfolioPricing(e.target.value as PortfolioResourcePricing)
+                        }
+                        className="w-full px-3 py-2 rounded-xl bg-[#1c1c1c] border border-[#2a2a2a] text-xs text-[#ececec] focus:outline-none focus:border-[#4e4e4e]"
+                      >
+                        <option value="gratis">Grátis</option>
+                        <option value="freemium">Freemium</option>
+                        <option value="pago">Pago / Pro</option>
+                      </select>
+                    </div>
+                  </div>
+
+                  <div>
+                    <label className="block text-[11px] text-[#9a9a9a] mb-1">
+                      Título no /links (Opcional — padrão usa Título do Card ou Nome da Campanha)
+                    </label>
+                    <input
+                      type="text"
+                      value={portfolioTitle}
+                      onChange={(e) => setPortfolioTitle(e.target.value)}
+                      placeholder={cardTitle.trim() || name.trim() || 'Ex: Automação de DM Open Source'}
+                      className="w-full px-3.5 py-2 rounded-xl bg-[#1c1c1c] border border-[#2a2a2a] text-xs text-[#ececec] placeholder-[#6f6f6f] focus:outline-none focus:border-[#4e4e4e]"
+                    />
+                  </div>
+
+                  <div>
+                    <label className="block text-[11px] text-[#9a9a9a] mb-1">
+                      Descrição curta no /links (Opcional)
+                    </label>
+                    <textarea
+                      rows={2}
+                      value={portfolioDescription}
+                      onChange={(e) => setPortfolioDescription(e.target.value)}
+                      placeholder={cardSubtitle.trim() || 'Resumo da ferramenta exibido no card do portfólio...'}
+                      className="w-full px-3.5 py-2 rounded-xl bg-[#1c1c1c] border border-[#2a2a2a] text-xs text-[#ececec] placeholder-[#6f6f6f] focus:outline-none focus:border-[#4e4e4e]"
+                    />
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-4 pt-1">
+                    <label className="inline-flex items-center gap-2 text-xs text-[#dcdcdc] cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={portfolioPinned}
+                        onChange={(e) => setPortfolioPinned(e.target.checked)}
+                        className="rounded border-[#3a3a3a] bg-[#1c1c1c] accent-[#0c8ce9]"
+                      />
+                      <span>Fixar no topo</span>
+                    </label>
+
+                    <label className="inline-flex items-center gap-2 text-xs text-[#dcdcdc] cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={notifyDiscord}
+                        onChange={(e) => setNotifyDiscord(e.target.checked)}
+                        className="rounded border-[#3a3a3a] bg-[#1c1c1c] accent-[#0c8ce9]"
+                      />
+                      <span>Avisar no Discord (Gabriel Bolonhez | IA &amp; Apps)</span>
+                    </label>
+                  </div>
+
+                  {(() => {
+                    const previewTitle = portfolioTitle.trim() || cardTitle.trim() || name.trim() || 'ferramenta';
+                    const previewKw = keywords[0]?.trim().toUpperCase();
+                    const previewSlug = slugifyPortfolioResource(previewKw || previewTitle);
+                    const suggestedLinksUrl = previewKw
+                      ? `https://gabrielbolonhez.com/links?keyword=${encodeURIComponent(previewKw)}`
+                      : `https://gabrielbolonhez.com/links?item=${encodeURIComponent(previewSlug)}`;
+
+                    return (
+                      <div className="pt-2.5 border-t border-[#222222] flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                        <span className="text-[11px] font-mono text-[#8a8a8a] truncate">
+                          Link: {suggestedLinksUrl}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => setTargetUrl(suggestedLinksUrl)}
+                          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-[#212121] hover:bg-[#2c2c2c] border border-[#333333] text-[11px] font-medium text-[#ececec] transition-colors shrink-0"
+                        >
+                          <Link2 size={12} className="text-[#0c8ce9]" />
+                          <span>Usar link do /links na DM</span>
+                        </button>
+                      </div>
+                    );
+                  })()}
                 </div>
               )}
             </div>
